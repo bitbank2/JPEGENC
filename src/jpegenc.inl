@@ -668,6 +668,21 @@ const uint8_t hufftable[] PROGMEM = {
     0x10,0x00,0x10,0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
     0x0a,0x00,0x0f,0x00,0x10,0x00,0x10,0x00,0x10,0x00,0x10,0x00,0x10,0x00,0x10,0x00,
     0x10,0x00,0x10,0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
+//
+// The tables above are stored in PROGMEM. On the ESP8266, flash can only be read
+// with aligned 32-bit accesses; 8 and 16-bit reads cause a LoadStoreError exception,
+// so they need to go through pgm_read_byte(). Other targets read the tables directly.
+// The 32-bit tables (ulMagnitudeFix, iScaleBits) are safe to read directly everywhere.
+//
+#ifdef ESP8266
+#define JPEGE_READ_BYTE(p) pgm_read_byte(p)
+// hufftable is a byte array (little-endian 16-bit entries) and may not be 16-bit aligned
+#define JPEGE_READ_HUFF(p) (pgm_read_byte((const uint8_t *)(p)) | (pgm_read_byte((const uint8_t *)(p) + 1) << 8))
+#else
+#define JPEGE_READ_BYTE(p) (*(p))
+#define JPEGE_READ_HUFF(p) (*(p))
+#endif
+
 void JPEGFixQuantE(JPEGE_IMAGE *pJPEG)
 {
     int iTable, iTableOffset;
@@ -687,7 +702,7 @@ void JPEGFixQuantE(JPEGE_IMAGE *pJPEG)
         p = (signed short *) &pJPEG->sQuantTable[iTableOffset];
         for (i = 0; i < DCTSIZE; i++)
         {
-            sTemp[i] = p[cZigZag[i]];
+            sTemp[i] = p[JPEGE_READ_BYTE(&cZigZag[i])];
         }
         memcpy(&pJPEG->sQuantTable[iTableOffset], sTemp, DCTSIZE*sizeof(short)); // copy back to original spot
         
@@ -890,16 +905,16 @@ int JPEGEncodeBegin(JPEGE_IMAGE *pJPEG, JPEGENCODE *pEncode, int iWidth, int iHe
         {
             default:
             case JPEGE_Q_BEST: // best quality, divide by 4
-                pBuf[iOffset++] = quant_lum[i] >> 2;
+                pBuf[iOffset++] = JPEGE_READ_BYTE(&quant_lum[i]) >> 2;
                 break;
             case JPEGE_Q_HIGH: // high quality, divide by 2
-                pBuf[iOffset++] = quant_lum[i] >> 1;
+                pBuf[iOffset++] = JPEGE_READ_BYTE(&quant_lum[i]) >> 1;
                 break;
             case JPEGE_Q_MED: // medium quality factor, use values unchanged
-                pBuf[iOffset++] = quant_lum[i];
+                pBuf[iOffset++] = JPEGE_READ_BYTE(&quant_lum[i]);
                 break;
             case JPEGE_Q_LOW: // low quality, use values * 2
-                pBuf[iOffset++] = quant_lum[i] << 1;
+                pBuf[iOffset++] = JPEGE_READ_BYTE(&quant_lum[i]) << 1;
                 break;
 //            case 4: // ridiculously high quality
 //                pBuf[iOffset++] = quant95_lum[i];
@@ -918,16 +933,16 @@ int JPEGEncodeBegin(JPEGE_IMAGE *pJPEG, JPEGENCODE *pEncode, int iWidth, int iHe
             switch (ucQFactor) // adjust table depending on quality factor
             {
                 case JPEGE_Q_BEST: // best quality, divide by 4
-                    pBuf[iOffset++] = quant_color[i] >> 2;
+                    pBuf[iOffset++] = JPEGE_READ_BYTE(&quant_color[i]) >> 2;
                     break;
                 case JPEGE_Q_HIGH: // high quality, divide by 2
-                    pBuf[iOffset++] = quant_color[i] >> 1;
+                    pBuf[iOffset++] = JPEGE_READ_BYTE(&quant_color[i]) >> 1;
                     break;
                 case JPEGE_Q_MED: // medium quality factor, use values unchanged
-                    pBuf[iOffset++] = quant_color[i];
+                    pBuf[iOffset++] = JPEGE_READ_BYTE(&quant_color[i]);
                     break;
                 case JPEGE_Q_LOW: // low quality, use values * 2
-                    pBuf[iOffset++] = quant_color[i] << 1;
+                    pBuf[iOffset++] = JPEGE_READ_BYTE(&quant_color[i]) << 1;
                     break;
 //                case 4: // ridiculously high quality
 //                    pBuf[iOffset++] = quant95_color[i];
@@ -998,7 +1013,7 @@ int JPEGEncodeBegin(JPEGE_IMAGE *pJPEG, JPEGENCODE *pEncode, int iWidth, int iHe
     WRITEMOTO16(pBuf, iOffset, 0x1f); // Table length = 31
     iOffset += 2;
     pBuf[iOffset++] = 0; // table class = 0 (DC), id = 0
-    memcpy(&pBuf[iOffset], huffl_dc, 28); // copy DC table
+    memcpy_P(&pBuf[iOffset], huffl_dc, 28); // copy DC table
     iOffset += 28;
     // now the AC table
     WRITEMOTO16(pBuf, iOffset, 0xffc4); // Huffman AC table
@@ -1006,7 +1021,7 @@ int JPEGEncodeBegin(JPEGE_IMAGE *pJPEG, JPEGENCODE *pEncode, int iWidth, int iHe
     WRITEMOTO16(pBuf, iOffset, 0xb5); // Table length = 181
     iOffset += 2;
     pBuf[iOffset++] = 0x10; // table class = 1 (AC), id = 0
-    memcpy(&pBuf[iOffset], huffl_ac, 178); // copy AC table
+    memcpy_P(&pBuf[iOffset], huffl_ac, 178); // copy AC table
     iOffset += 178;
     if (pJPEG->ucPixelType != JPEGE_PIXEL_GRAYSCALE) // define a second set of tables for color
     {
@@ -1015,7 +1030,7 @@ int JPEGEncodeBegin(JPEGE_IMAGE *pJPEG, JPEGENCODE *pEncode, int iWidth, int iHe
         WRITEMOTO16(pBuf, iOffset, 0x1f); // Table length = 31
         iOffset += 2;
         pBuf[iOffset++] = 1; // table class = 0 (DC), id = 1
-        memcpy(&pBuf[iOffset], huffcr_dc, 28); // copy DC table
+        memcpy_P(&pBuf[iOffset], huffcr_dc, 28); // copy DC table
         iOffset += 28;
         // now the AC table
         WRITEMOTO16(pBuf, iOffset, 0xffc4); // Huffman AC table
@@ -1023,7 +1038,7 @@ int JPEGEncodeBegin(JPEGE_IMAGE *pJPEG, JPEGENCODE *pEncode, int iWidth, int iHe
         WRITEMOTO16(pBuf, iOffset, 0xb5); // Table length = 181
         iOffset += 2;
         pBuf[iOffset++] = 0x11; // table class = 1 (AC), id = 1
-        memcpy(&pBuf[iOffset], huffcr_ac, 178); // copy AC table
+        memcpy_P(&pBuf[iOffset], huffcr_ac, 178); // copy AC table
         iOffset += 178;
     }
     // Define the start of scan header (SOS)
@@ -1061,20 +1076,20 @@ int JPEGEncodeBegin(JPEGE_IMAGE *pJPEG, JPEGENCODE *pEncode, int iWidth, int iHe
         switch (ucQFactor)
         {
             case JPEGE_Q_BEST:
-                pJPEG->sQuantTable[i] = quant_lum[i] >> 2;
-                pJPEG->sQuantTable[i + 64] = quant_color[i] >> 2;
+                pJPEG->sQuantTable[i] = JPEGE_READ_BYTE(&quant_lum[i]) >> 2;
+                pJPEG->sQuantTable[i + 64] = JPEGE_READ_BYTE(&quant_color[i]) >> 2;
                 break;
             case JPEGE_Q_HIGH:
-                pJPEG->sQuantTable[i] = (quant_lum[i] >> 1);
-                pJPEG->sQuantTable[i + 64] = (quant_color[i] >> 1);
+                pJPEG->sQuantTable[i] = (JPEGE_READ_BYTE(&quant_lum[i]) >> 1);
+                pJPEG->sQuantTable[i + 64] = (JPEGE_READ_BYTE(&quant_color[i]) >> 1);
                 break;
             case JPEGE_Q_MED:
-                pJPEG->sQuantTable[i] = quant_lum[i];
-                pJPEG->sQuantTable[i + 64] = quant_color[i];
+                pJPEG->sQuantTable[i] = JPEGE_READ_BYTE(&quant_lum[i]);
+                pJPEG->sQuantTable[i + 64] = JPEGE_READ_BYTE(&quant_color[i]);
                 break;
             case JPEGE_Q_LOW:
-                pJPEG->sQuantTable[i] = (quant_lum[i] << 1);
-                pJPEG->sQuantTable[i + 64] = (quant_color[i] << 1);
+                pJPEG->sQuantTable[i] = (JPEGE_READ_BYTE(&quant_lum[i]) << 1);
+                pJPEG->sQuantTable[i + 64] = (JPEGE_READ_BYTE(&quant_color[i]) << 1);
                 break;
 //            case 4: // ridiculous quality
 //                pJPEG->sQuantTable[i] = quant95_lum[i];
@@ -1172,8 +1187,8 @@ int JPEGEncodeMCU(int iDCTable, JPEGE_IMAGE *pJPEG, signed short *pMCUData, int 
     //      {
     //      cMagnitude = cMagnitudes[iDelta];
     //      }
-    ulCode = (BIGUINT) pHuff[cMagnitude];
-    iNewLen = pHuff[cMagnitude + 256];
+    ulCode = (BIGUINT) JPEGE_READ_HUFF(&pHuff[cMagnitude]);
+    iNewLen = JPEGE_READ_HUFF(&pHuff[cMagnitude + 256]);
     ulCode = (ulCode << cMagnitude) | iDelta; // code in msb, followed by delta
     iNewLen += cMagnitude; // add lengths together
     STORECODE(pOut, iLen, ulCode, ulAcc, iNewLen)
@@ -1188,13 +1203,13 @@ int JPEGEncodeMCU(int iDCTable, JPEGE_IMAGE *pJPEG, signed short *pMCUData, int 
     {
         // count the number of leading zeros
         pZigStart = pZig;
-        while (pZig < pZigEnd && (iDelta = pMCUData[pZig[0]]) == 0) {
+        while (pZig < pZigEnd && (iDelta = pMCUData[JPEGE_READ_BYTE(pZig)]) == 0) {
             pZig++;
         }
         if (pZig == pZigEnd) // special case, no more coefficients
         { // encode EOB (end of block)
-            ulCode = (BIGUINT) pHuff[0];
-            iNewLen = pHuff[256];
+            ulCode = (BIGUINT) JPEGE_READ_HUFF(&pHuff[0]);
+            iNewLen = JPEGE_READ_HUFF(&pHuff[256]);
             STORECODE(pOut, iLen, ulCode, ulAcc, iNewLen)
             goto encodemcuz;
         }
@@ -1203,8 +1218,8 @@ int JPEGEncodeMCU(int iDCTable, JPEGE_IMAGE *pJPEG, signed short *pMCUData, int 
             iZeroCount = (int)(pZig - pZigStart);
             while (iZeroCount >= 16)  // maximum that can be encoded at once
             { // 16 zeros is called ZRL (f0)
-                ulCode = (uint32_t)pHuff[0xf0];
-                iNewLen = pHuff[256 + 0xf0];
+                ulCode = (uint32_t)JPEGE_READ_HUFF(&pHuff[0xf0]);
+                iNewLen = JPEGE_READ_HUFF(&pHuff[256 + 0xf0]);
                 STORECODE(pOut, iLen, ulCode, ulAcc, iNewLen)
                 iZeroCount -= 16;
             }
@@ -1214,8 +1229,8 @@ int JPEGEncodeMCU(int iDCTable, JPEGE_IMAGE *pJPEG, signed short *pMCUData, int 
             cMagnitude = ulMagVal & 0xf;
             ucCode = (unsigned char)((iZeroCount << 4) | cMagnitude); // combine zero count and 'extra' size
             // store the huffman code
-            ulCode = (uint32_t)pHuff[ucCode];
-            iNewLen = pHuff[256 + ucCode];
+            ulCode = (uint32_t)JPEGE_READ_HUFF(&pHuff[ucCode]);
+            iNewLen = JPEGE_READ_HUFF(&pHuff[256 + ucCode]);
             ulCode = (ulCode << cMagnitude) | iDelta; // code followed by magnitude
             pZig++;  // skip to next coefficient
             iNewLen += cMagnitude;
